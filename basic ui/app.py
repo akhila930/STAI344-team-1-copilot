@@ -16,7 +16,7 @@ PREVIEW = os.getenv("PREVIEW") == "1"
 if not PREVIEW:
     try:
         import yaml
-        from core.wrapper import CappedOllamaClient
+        from core.legacy_wrapper import CappedOllamaClient
     except Exception:
         PREVIEW = True
 
