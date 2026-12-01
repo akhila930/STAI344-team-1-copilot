@@ -66,6 +66,45 @@ STAI344-team-1-copilot/
 
 ---
 
+
+## 📎 Multiple File and Image Uploads
+
+The chat interface in `basic ui/app.py` accepts multiple attachments in one message.
+
+**Supported document formats:** PDF, DOCX, TXT, Markdown, CSV, XLSX, PPTX, JSON, HTML, YAML, XML, logs, and common source-code files.
+
+**Supported image formats:** PNG, JPG, JPEG, and WEBP.
+
+Document text is extracted locally and added to the question as reference context. Images are sent to an Ollama vision model. The default text model remains `llama3`; the default vision model is `llava`.
+
+### Setup
+
+Install the additional document-reading dependencies:
+
+```bash
+pip install -r requirements.txt
+```
+
+Pull the vision model in Ollama:
+
+```bash
+ollama pull llava
+```
+
+Optionally choose another Ollama vision model:
+
+```powershell
+$env:OLLAMA_VISION_MODEL = "llava"
+```
+
+Run the chat interface from the repository root:
+
+```bash
+streamlit run "basic ui/app.py"
+```
+
+Image understanding requires Ollama to be running and the configured vision model to be installed. Scanned PDFs without selectable text are not OCR-processed by this version; upload the page as an image or use a text-based PDF.
+
 ## 🚀 Quick Start
 
 ### 0️⃣ Prerequisites

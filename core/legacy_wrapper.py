@@ -19,7 +19,7 @@ class CappedOllamaClient:
         
         self.call_history.append(current_time)
 
-    def generate(self, prompt, system_prompt=""):
+    def generate(self, prompt, system_prompt="", images=None):
         self._check_rate_limit()
         
         payload = {
