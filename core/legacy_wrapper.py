@@ -26,11 +26,13 @@ class CappedOllamaClient:
             "model": self.model,
             "prompt": prompt,
             "system": system_prompt,
-            "stream": False
+            "stream": False,
         }
+        if images:
+            payload["images"] = images
         
         try:
-            response = requests.post(self.url, json=payload)
+            response = requests.post(self.url, json=payload, timeout=180)
             response.raise_for_status()
             data = response.json()
             
@@ -48,3 +50,7 @@ class CappedOllamaClient:
             }
         except requests.exceptions.ConnectionError:
             return {"error": "Failed to connect to local Ollama. Is it running?"}
+        except requests.exceptions.Timeout:
+            return {"error": "Ollama timed out while processing the request. Try fewer or smaller files."}
+        except requests.exceptions.RequestException as exc:
+            return {"error": f"Ollama request failed: {exc}"}

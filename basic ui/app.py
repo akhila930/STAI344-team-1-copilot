@@ -1,7 +1,3 @@
-import base64
-import csv
-import io
-import json
 import os
 import sys
 import random
@@ -27,7 +23,8 @@ MODEL_NAME = os.getenv("OLLAMA_MODEL", "llama3")
 VISION_MODEL_NAME = os.getenv("OLLAMA_VISION_MODEL", "llava")
 PROMPT_PATH = ROOT / "prompts" / "v1_system.yaml"
 HISTORY_TURNS = 6
-MAX_EXTRACTED_CHARS = 30000
+MAX_EXTRACTED_CHARS = 100000
+MAX_IMAGES_PER_REQUEST = 4
 
 SUPPORTED_TYPES = [
     "pdf", "docx", "txt", "md", "csv", "xlsx", "pptx",
@@ -110,66 +107,9 @@ def build_prompt(question: str, use_context: bool, attachment_context: str = "")
 
 
 def extract_uploaded_file(uploaded_file):
-    """Return extracted text, image bytes (if applicable), and a display status."""
-    name = uploaded_file.name
-    suffix = Path(name).suffix.lower()
-    raw = uploaded_file.getvalue()
-
-    if suffix in {".png", ".jpg", ".jpeg", ".webp"}:
-        return None, raw, f"Image ready for visual analysis: {name}"
-
-    if suffix in {".txt", ".md", ".py", ".js", ".java", ".sql", ".yaml",
-                  ".yml", ".xml", ".log", ".html", ".htm"}:
-        return raw.decode("utf-8-sig", errors="replace"), None, f"Text extracted: {name}"
-
-    if suffix == ".pdf":
-        from pypdf import PdfReader
-        reader = PdfReader(io.BytesIO(raw))
-        text = "\n".join(page.extract_text() or "" for page in reader.pages)
-        if not text.strip():
-            raise ValueError("No selectable text found. This may be a scanned PDF.")
-        return text, None, f"PDF text extracted: {name}"
-
-    if suffix == ".docx":
-        from docx import Document
-        document = Document(io.BytesIO(raw))
-        parts = [p.text for p in document.paragraphs if p.text.strip()]
-        for table in document.tables:
-            for row in table.rows:
-                parts.append(" | ".join(cell.text for cell in row.cells))
-        return "\n".join(parts), None, f"Word document extracted: {name}"
-
-    if suffix == ".csv":
-        import pandas as pd
-        frame = pd.read_csv(io.BytesIO(raw))
-        return frame.to_string(index=False), None, f"CSV data extracted: {name}"
-
-    if suffix == ".xlsx":
-        import pandas as pd
-        sheets = pd.read_excel(io.BytesIO(raw), sheet_name=None)
-        text = "\n\n".join(
-            f"Sheet: {sheet_name}\n{frame.to_string(index=False)}"
-            for sheet_name, frame in sheets.items()
-        )
-        return text, None, f"Spreadsheet extracted: {name}"
-
-    if suffix == ".pptx":
-        from pptx import Presentation
-        presentation = Presentation(io.BytesIO(raw))
-        slides = []
-        for index, slide in enumerate(presentation.slides, start=1):
-            slide_text = [
-                shape.text for shape in slide.shapes
-                if getattr(shape, "has_text_frame", False) and shape.text.strip()
-            ]
-            slides.append(f"Slide {index}:\n" + "\n".join(slide_text))
-        return "\n\n".join(slides), None, f"PowerPoint text extracted: {name}"
-
-    if suffix == ".json":
-        data = json.loads(raw.decode("utf-8-sig"))
-        return json.dumps(data, indent=2, ensure_ascii=False), None, f"JSON extracted: {name}"
-
-    raise ValueError(f"Unsupported file type: {suffix or 'unknown'}")
+    """Compatibility wrapper around the shared ingestion/preprocessing module."""
+    from core.file_ingestion import extract_uploaded_file as ingest_upload
+    return ingest_upload(uploaded_file)
 
 
 def render_meta(metrics: dict):
@@ -262,19 +202,27 @@ if question:
     for uploaded in uploaded_files or []:
         attachment_names.append(uploaded.name)
         try:
-            extracted_text, image_bytes, status = extract_uploaded_file(uploaded)
-            if extracted_text:
+            extracted = extract_uploaded_file(uploaded)
+            if extracted.text:
                 remaining = MAX_EXTRACTED_CHARS - sum(len(part) for part in extracted_parts)
                 if remaining <= 0:
                     attachment_errors.append(
-                        f"{uploaded.name}: skipped because the document text limit was reached."
+                        f"{uploaded.name}: skipped because the combined document text limit was reached."
                     )
                 else:
                     extracted_parts.append(
-                        f"File: {uploaded.name}\n{extracted_text[:remaining]}"
+                        f"File: {uploaded.name}\n{extracted.text[:remaining]}"
                     )
-            if image_bytes:
-                image_payloads.append(base64.b64encode(image_bytes).decode("ascii"))
+            if extracted.image_b64:
+                if len(image_payloads) < MAX_IMAGES_PER_REQUEST:
+                    image_payloads.append(extracted.image_b64)
+                else:
+                    attachment_errors.append(
+                        f"{uploaded.name}: image skipped; maximum {MAX_IMAGES_PER_REQUEST} images per request."
+                    )
+            attachment_errors.extend(
+                f"{uploaded.name}: {warning}" for warning in extracted.warnings
+            )
         except Exception as exc:
             attachment_errors.append(f"{uploaded.name}: {exc}")
 
