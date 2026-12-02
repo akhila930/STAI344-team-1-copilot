@@ -66,6 +66,39 @@ STAI344-team-1-copilot/
 
 ---
 
+
+## 📎 Multi-file ingestion and preprocessing
+
+The Streamlit chat accepts multiple attachments in one request. Supported formats include PDF, DOCX, TXT, Markdown, CSV, XLSX, PPTX, JSON, HTML, YAML, XML, logs, common source-code files, and PNG/JPG/JPEG/WEBP images.
+
+### Ingestion pipeline
+
+1. **Validation:** checks supported extensions, empty files, per-file size (20 MB), and image dimensions.
+2. **Extraction:** preserves PDF page, PowerPoint slide, and Excel sheet boundaries; extracts Word paragraphs, tables, headers, and footers; reads CSV incrementally with a 500-row cap.
+3. **Normalization:** repairs common line-wrap hyphenation, normalizes whitespace, applies UTF-8 fallback decoding, and caps extracted text.
+4. **Image preprocessing:** applies EXIF orientation, converts transparency to a white background, resizes to at most 1600 px on the longest edge, and converts to optimized JPEG before sending to Ollama.
+5. **Model routing:** text-only requests use `OLLAMA_MODEL` (default `llama3`); requests containing images use `OLLAMA_VISION_MODEL` (default `llava`). The legacy Ollama wrapper includes the image payload in `/api/generate` requests.
+
+The shared extraction code lives in `core/file_ingestion.py` and is used by both the chat upload path and the RAG document loader. RAG indexing supports text-bearing formats; images are analysed in the chat vision path rather than silently indexed as empty text.
+
+### Limits and known gaps
+
+- Maximum individual upload: 20 MB.
+- Maximum combined extracted text per chat request: 100,000 characters.
+- Maximum images per chat request: 4.
+- CSV and each Excel worksheet are capped at 500 non-empty/data rows for prompt safety.
+- Scanned PDF pages are detected and reported, but OCR is not yet enabled. The user is warned when a page has no selectable text.
+- Image understanding requires Ollama and an installed vision model (`ollama pull llava`).
+
+### Setup
+
+```bash
+pip install -r requirements.txt
+ollama pull llama3
+ollama pull llava
+streamlit run "basic ui/app.py"
+```
+
 ## 🚀 Quick Start
 
 ### 0️⃣ Prerequisites
