@@ -121,6 +121,7 @@ def list_feedback(db_path: Path, rating: Optional[str] = None,
         raise FeedbackError(f"Could not read feedback: {e}") from e
 
 
+
 def feedback_stats(db_path: Path) -> dict:
     """Totals and positive percentage (0.0 when there is no feedback yet)."""
     try:

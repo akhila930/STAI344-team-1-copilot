@@ -13,6 +13,7 @@ class ModelTimeoutError(AppError):
     """Ollama did not respond within the configured timeout."""
 
 
+
 class ModelResponseError(AppError):
     """Ollama returned a non-200 status or a malformed body (e.g. model not pulled)."""
 
