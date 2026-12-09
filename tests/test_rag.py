@@ -1,3 +1,5 @@
+
+
 """Fast tests: no Ollama needed. A fake client uses hashed bag-of-words embeddings."""
 import math
 import re

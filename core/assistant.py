@@ -1,3 +1,5 @@
+
+
 """Application layer: retrieval -> prompt assembly -> Ollama wrapper -> answer with sources."""
 import time
 from dataclasses import dataclass, field
