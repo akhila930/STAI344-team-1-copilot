@@ -6,6 +6,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent  # repo root, so paths work from any CWD
 
 
+
 def _env(name: str, default, cast=str):
     raw = os.getenv(name)
     return default if raw in (None, "") else cast(raw)
@@ -31,6 +32,7 @@ class Settings:
     docs_dir: Path = ROOT / "data" / "samples"
     index_path: Path = ROOT / "data" / "index" / "index.json"
     prompt_path: Path = ROOT / "prompts" / "v1_knowledge_assistant.yaml"
+    feedback_db_path: Path = ROOT / "data" / "feedback" / "feedback.db"
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -50,4 +52,5 @@ class Settings:
             docs_dir=Path(_env("DOCS_DIR", d.docs_dir)),
             index_path=Path(_env("INDEX_PATH", d.index_path)),
             prompt_path=Path(_env("PROMPT_PATH", d.prompt_path)),
+            feedback_db_path=Path(_env("FEEDBACK_DB_PATH", d.feedback_db_path)),
         )

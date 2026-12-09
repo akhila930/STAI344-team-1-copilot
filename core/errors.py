@@ -13,6 +13,7 @@ class ModelTimeoutError(AppError):
     """Ollama did not respond within the configured timeout."""
 
 
+
 class ModelResponseError(AppError):
     """Ollama returned a non-200 status or a malformed body (e.g. model not pulled)."""
 
@@ -31,3 +32,7 @@ class IngestionError(AppError):
 
 class IndexError_(AppError):
     """The vector index is missing, corrupt, or built with a different embedding model."""
+
+
+class FeedbackError(AppError):
+    """Answer feedback was invalid or could not be saved/read."""
