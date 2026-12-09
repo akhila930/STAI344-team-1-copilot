@@ -31,3 +31,7 @@ class IngestionError(AppError):
 
 class IndexError_(AppError):
     """The vector index is missing, corrupt, or built with a different embedding model."""
+
+
+class FeedbackError(AppError):
+    """Answer feedback was invalid or could not be saved/read."""

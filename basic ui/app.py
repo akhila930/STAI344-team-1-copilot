@@ -1,9 +1,9 @@
-
-
 import os
 import sys
 import random
+import re
 import time
+import uuid
 from pathlib import Path
 
 import streamlit as st
@@ -12,12 +12,18 @@ import streamlit as st
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.append(str(ROOT))
 
+from core.config import Settings
+from core.errors import FeedbackError
+from core.feedback import get_feedback, submit_feedback
+
 # Preview mode: the UI can be explored without Ollama.
 PREVIEW = os.getenv("PREVIEW") == "1"
 if not PREVIEW:
     try:
         import yaml
         from core.legacy_wrapper import CappedOllamaClient
+        from core.assistant import build_assistant, format_source_for_display
+        from core.errors import AppError
     except Exception:
         PREVIEW = True
 
@@ -80,6 +86,31 @@ def get_client(model_name=MODEL_NAME):
     return CappedOllamaClient(model_name=model_name)
 
 
+@st.cache_resource
+def get_assistant():
+    """RAG service (retriever + model), built once. Raises AppError if the index is missing."""
+    return build_assistant()
+
+
+def ask_rag(question: str) -> dict:
+    """Run retrieval + generation once and return a chat message. Sources stay as structured data."""
+    answer = get_assistant().ask(question)
+    message = {
+        "id": uuid.uuid4().hex,  # stable ID: feedback is stored against this, not the list position
+        "role": "assistant",
+        "content": answer.text,
+        "sources": [source.to_dict() for source in answer.sources],
+        "show_sources": False,
+    }
+    if answer.generation:
+        message["metrics"] = {
+            "latency_ms": answer.generation.latency_s * 1000,
+            "simulated_prompt_tokens": answer.generation.prompt_tokens,
+            "simulated_completion_tokens": answer.generation.completion_tokens,
+        }
+    return message
+
+
 @st.cache_data
 def load_system_prompt(path: str) -> str:
     if PREVIEW:
@@ -123,6 +154,94 @@ def render_meta(metrics: dict):
     )
 
 
+def render_sources(msg: dict, key: int):
+    """Show/Hide Sources for one answer. Only flips a flag on the stored message: no retrieval,
+    no model call, and the stored sources are never modified."""
+    sources = msg["sources"]
+    shown = msg.get("show_sources", False)
+    label = ("Hide Sources" if shown else "Show Sources") + f" ({len(sources)})"
+    if st.button(label, key=f"toggle_sources_{key}"):
+        msg["show_sources"] = not shown
+        st.rerun()
+    if not shown:
+        return
+    if not sources:
+        st.caption("No supporting sources available.")
+    for src in sources:
+        info = format_source_for_display(src)
+        with st.container(border=True):
+            st.markdown(
+                f"**Document:** {info['document']}  \n"
+                f"**Page:** {info['page']}  \n"
+                f"**Section:** {info['section']}"
+            )
+            if info["excerpt"]:
+                escaped = re.sub(r"([\\`*_{}\[\]<>#|~$])", r"\\\1", info["excerpt"])
+                st.markdown("**Excerpt:**\n\n> " + escaped.replace("\n", "\n> "))
+            else:
+                st.caption("No excerpt available for this source.")
+
+
+def feedback_db_path():
+    return Settings.from_env().feedback_db_path
+
+
+def save_rating(message_id: str, rating: str):
+    """Button callback (runs once per click, not on reruns). A comment is kept only for negative ratings."""
+    error_key = f"feedback_error_{message_id}"
+    try:
+        existing = get_feedback(feedback_db_path(), message_id)
+        comment = existing["comment"] if existing and rating == "negative" else None
+        submit_feedback(feedback_db_path(), message_id, rating, comment)
+        st.session_state.pop(error_key, None)
+        st.toast("Thanks for your feedback!")
+    except FeedbackError as exc:
+        st.session_state[error_key] = str(exc)
+
+
+def save_comment(message_id: str):
+    """Form callback: runs only when the user presses 'Save comment'."""
+    error_key = f"feedback_error_{message_id}"
+    try:
+        submit_feedback(feedback_db_path(), message_id, "negative",
+                        st.session_state.get(f"feedback_comment_{message_id}", ""))
+        st.session_state.pop(error_key, None)
+        st.toast("Comment saved.")
+    except FeedbackError as exc:
+        st.session_state[error_key] = str(exc)
+
+
+def render_feedback(msg: dict):
+    """Thumbs up/down under one assistant answer. The saved state is read back from SQLite."""
+    message_id = msg["id"]
+    try:
+        saved = get_feedback(feedback_db_path(), message_id)
+    except FeedbackError as exc:
+        st.caption(f"Feedback unavailable: {exc}")
+        return
+    rating = saved["rating"] if saved else None
+
+    up_col, down_col, _ = st.columns([1, 1, 8])
+    up_col.button("👍", key=f"fb_up_{message_id}", help="Good answer",
+                  type="primary" if rating == "positive" else "secondary",
+                  on_click=save_rating, args=(message_id, "positive"))
+    down_col.button("👎", key=f"fb_down_{message_id}", help="Bad answer",
+                    type="primary" if rating == "negative" else "secondary",
+                    on_click=save_rating, args=(message_id, "negative"))
+
+    if f"feedback_error_{message_id}" in st.session_state:
+        st.error(st.session_state[f"feedback_error_{message_id}"])
+    if rating == "negative":
+        with st.form(f"feedback_form_{message_id}", clear_on_submit=False, border=False):
+            st.text_area(
+                "What went wrong? (optional)",
+                value=saved["comment"] or "",
+                key=f"feedback_comment_{message_id}",
+                max_chars=1000,
+            )
+            st.form_submit_button("Save comment", on_click=save_comment, args=(message_id,))
+
+
 # ---------- Session state ----------
 if "messages" not in st.session_state:
     st.session_state.messages = []
@@ -139,12 +258,19 @@ with st.sidebar:
         value=False,
         help="Include recent messages in each request.",
     )
+    use_rag = st.toggle(
+        "Answer from indexed documents (RAG)",
+        value=False,
+        disabled=PREVIEW,
+        help="Retrieve from the local document index and cite sources. "
+             "Messages with attachments use the normal chat path.",
+    )
     if st.button("New chat", use_container_width=True):
         st.session_state.messages = []
         st.rerun()
 
     with st.expander("System prompt"):
-        st.code(load_system_prompt(str(PROMPT_PATH)) or "(empty)", language="text", wrap_lines=True)
+        st.code(load_system_prompt(str(PROMPT_PATH)) or "(empty)", language="text")
 
     st.divider()
     replies = [m for m in st.session_state.messages if m.get("metrics")]
@@ -168,7 +294,7 @@ if not st.session_state.messages:
         unsafe_allow_html=True,
     )
 
-for msg in st.session_state.messages:
+for msg_index, msg in enumerate(st.session_state.messages):
     with st.chat_message(msg["role"], avatar="🧑" if msg["role"] == "user" else "✨"):
         if msg.get("error"):
             st.error(msg["content"])
@@ -178,6 +304,10 @@ for msg in st.session_state.messages:
             st.caption("Attachments: " + ", ".join(msg["attachments"]))
         if msg.get("metrics"):
             render_meta(msg["metrics"])
+        if "sources" in msg:  # only RAG answers carry sources
+            render_sources(msg, msg_index)
+        if msg["role"] == "assistant" and msg.get("id") and not msg.get("error"):
+            render_feedback(msg)  # messages without an ID (errors, older chats) get no controls
 
 # ---------- Multi-file input ----------
 uploaded_files = st.file_uploader(
@@ -260,11 +390,27 @@ if question:
                 "role": "assistant", "content": response_text, "error": True,
             })
         elif not attachment_context and not image_payloads and attachment_errors:
-            response_text = "I couldn't read the uploaded file(s). Please check the file types and try again."
+            # Keep the real extraction errors in the stored message: the warnings above are wiped by
+            # st.rerun(), which previously left only this generic sentence on screen.
+            response_text = (
+                "I couldn't read the uploaded file(s). Please check the file types and try again.\n\n"
+                + "\n".join(f"- {error}" for error in attachment_errors)
+            )
             st.error(response_text)
             st.session_state.messages.append({
                 "role": "assistant", "content": response_text, "error": True,
             })
+        elif use_rag and not image_payloads and not attachment_context and not PREVIEW:
+            with st.spinner("Searching documents…"):
+                try:
+                    rag_message = ask_rag(question)
+                except AppError as exc:
+                    rag_message = {"role": "assistant", "content": str(exc), "error": True}
+            if rag_message.get("error"):
+                st.error(rag_message["content"])
+            else:
+                st.markdown(rag_message["content"])
+            st.session_state.messages.append(rag_message)
         else:
             with st.spinner("Analysing your message and attachments…"):
                 try:
@@ -288,6 +434,7 @@ if question:
                 st.markdown(response_text)
                 render_meta(result["metrics"])
                 st.session_state.messages.append({
+                    "id": uuid.uuid4().hex,
                     "role": "assistant",
                     "content": response_text,
                     "metrics": result["metrics"],
