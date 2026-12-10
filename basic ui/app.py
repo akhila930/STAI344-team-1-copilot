@@ -3,7 +3,6 @@ import sys
 import random
 import re
 import time
-import uuid
 from pathlib import Path
 
 import streamlit as st
@@ -11,10 +10,6 @@ import streamlit as st
 # Ensure imports work from the repository root.
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.append(str(ROOT))
-
-from core.config import Settings
-from core.errors import FeedbackError
-from core.feedback import get_feedback, submit_feedback
 
 # Preview mode: the UI can be explored without Ollama.
 PREVIEW = os.getenv("PREVIEW") == "1"
@@ -96,7 +91,6 @@ def ask_rag(question: str) -> dict:
     """Run retrieval + generation once and return a chat message. Sources stay as structured data."""
     answer = get_assistant().ask(question)
     message = {
-        "id": uuid.uuid4().hex,  # stable ID: feedback is stored against this, not the list position
         "role": "assistant",
         "content": answer.text,
         "sources": [source.to_dict() for source in answer.sources],
@@ -182,66 +176,6 @@ def render_sources(msg: dict, key: int):
                 st.caption("No excerpt available for this source.")
 
 
-def feedback_db_path():
-    return Settings.from_env().feedback_db_path
-
-
-def save_rating(message_id: str, rating: str):
-    """Button callback (runs once per click, not on reruns). A comment is kept only for negative ratings."""
-    error_key = f"feedback_error_{message_id}"
-    try:
-        existing = get_feedback(feedback_db_path(), message_id)
-        comment = existing["comment"] if existing and rating == "negative" else None
-        submit_feedback(feedback_db_path(), message_id, rating, comment)
-        st.session_state.pop(error_key, None)
-        st.toast("Thanks for your feedback!")
-    except FeedbackError as exc:
-        st.session_state[error_key] = str(exc)
-
-
-def save_comment(message_id: str):
-    """Form callback: runs only when the user presses 'Save comment'."""
-    error_key = f"feedback_error_{message_id}"
-    try:
-        submit_feedback(feedback_db_path(), message_id, "negative",
-                        st.session_state.get(f"feedback_comment_{message_id}", ""))
-        st.session_state.pop(error_key, None)
-        st.toast("Comment saved.")
-    except FeedbackError as exc:
-        st.session_state[error_key] = str(exc)
-
-
-def render_feedback(msg: dict):
-    """Thumbs up/down under one assistant answer. The saved state is read back from SQLite."""
-    message_id = msg["id"]
-    try:
-        saved = get_feedback(feedback_db_path(), message_id)
-    except FeedbackError as exc:
-        st.caption(f"Feedback unavailable: {exc}")
-        return
-    rating = saved["rating"] if saved else None
-
-    up_col, down_col, _ = st.columns([1, 1, 8])
-    up_col.button("👍", key=f"fb_up_{message_id}", help="Good answer",
-                  type="primary" if rating == "positive" else "secondary",
-                  on_click=save_rating, args=(message_id, "positive"))
-    down_col.button("👎", key=f"fb_down_{message_id}", help="Bad answer",
-                    type="primary" if rating == "negative" else "secondary",
-                    on_click=save_rating, args=(message_id, "negative"))
-
-    if f"feedback_error_{message_id}" in st.session_state:
-        st.error(st.session_state[f"feedback_error_{message_id}"])
-    if rating == "negative":
-        with st.form(f"feedback_form_{message_id}", clear_on_submit=False, border=False):
-            st.text_area(
-                "What went wrong? (optional)",
-                value=saved["comment"] or "",
-                key=f"feedback_comment_{message_id}",
-                max_chars=1000,
-            )
-            st.form_submit_button("Save comment", on_click=save_comment, args=(message_id,))
-
-
 # ---------- Session state ----------
 if "messages" not in st.session_state:
     st.session_state.messages = []
@@ -270,7 +204,7 @@ with st.sidebar:
         st.rerun()
 
     with st.expander("System prompt"):
-        st.code(load_system_prompt(str(PROMPT_PATH)) or "(empty)", language="text")
+        st.code(load_system_prompt(str(PROMPT_PATH)) or "(empty)", language="text", wrap_lines=True)
 
     st.divider()
     replies = [m for m in st.session_state.messages if m.get("metrics")]
@@ -306,8 +240,6 @@ for msg_index, msg in enumerate(st.session_state.messages):
             render_meta(msg["metrics"])
         if "sources" in msg:  # only RAG answers carry sources
             render_sources(msg, msg_index)
-        if msg["role"] == "assistant" and msg.get("id") and not msg.get("error"):
-            render_feedback(msg)  # messages without an ID (errors, older chats) get no controls
 
 # ---------- Multi-file input ----------
 uploaded_files = st.file_uploader(
@@ -434,7 +366,6 @@ if question:
                 st.markdown(response_text)
                 render_meta(result["metrics"])
                 st.session_state.messages.append({
-                    "id": uuid.uuid4().hex,
                     "role": "assistant",
                     "content": response_text,
                     "metrics": result["metrics"],

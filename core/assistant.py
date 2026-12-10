@@ -2,7 +2,7 @@
 
 """Application layer: retrieval -> prompt assembly -> Ollama wrapper -> answer with sources."""
 import time
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Optional
 
@@ -11,6 +11,7 @@ import yaml
 from core.config import Settings
 from core.errors import AppError, IndexError_
 from core.wrapper import CappedOllamaClient, GenerationResult
+from rag.chunking import strip_page_markers
 from rag.index import VectorIndex
 from rag.retrieval import RetrievedChunk, Retriever
 
@@ -23,9 +24,44 @@ NO_CONTEXT_ANSWER = (
 class Source:
     ref: int          # the [n] number used in the prompt/answer
     chunk_id: str
-    source: str
+    source: str       # filename / path of the document
     score: float
     snippet: str
+    page_number: Optional[int] = None   # real page from the parser; None when unknown
+    page_end: Optional[int] = None      # set only when the chunk runs onto a later page
+    section: Optional[str] = None
+    excerpt: str = ""                   # full retrieved chunk text (page markers removed)
+
+    def to_dict(self) -> dict:
+        """Plain dict so the sources can be stored with a chat message."""
+        return asdict(self)
+
+
+def make_source(ref: int, r: RetrievedChunk) -> Source:
+    meta = r.chunk.metadata or {}
+    return Source(
+        ref, r.chunk.id, r.chunk.source, round(r.score, 4), r.chunk.text[:200],
+        page_number=meta.get("page_number"), page_end=meta.get("page_end"),
+        section=meta.get("section"), excerpt=strip_page_markers(r.chunk.text),
+    )
+
+
+def format_source_for_display(src: dict) -> dict:
+    """Turn a stored source dict into display strings, applying the fallbacks:
+    unknown filename / page / section are never guessed."""
+    page, page_end = src.get("page_number"), src.get("page_end")
+    if page is None:
+        page_text = "Unavailable"
+    elif page_end is not None and page_end != page:
+        page_text = f"{page}-{page_end}"
+    else:
+        page_text = str(page)
+    return {
+        "document": (src.get("source") or "").strip() or "Unknown document",
+        "page": page_text,
+        "section": (src.get("section") or "").strip() or "Unavailable",
+        "excerpt": (src.get("excerpt") or "").strip(),  # empty -> UI shows no excerpt
+    }
 
 
 @dataclass
@@ -50,7 +86,9 @@ def load_prompt(path: Path) -> dict:
 
 def build_user_prompt(question: str, retrieved: list[RetrievedChunk]) -> str:
     blocks = [
-        f"[{i}] (source: {r.chunk.source}, chunk {r.chunk.index})\n{r.chunk.text}"
+        f"[{i}] (source: {r.chunk.source}, chunk {r.chunk.index}"
+        + (f", page {r.chunk.metadata['page_number']}" if (r.chunk.metadata or {}).get("page_number") else "")
+        + f")\n{r.chunk.text}"
         for i, r in enumerate(retrieved, start=1)
     ]
     return (
@@ -79,10 +117,12 @@ class Assistant:
             system=self.prompt["system_prompt"],
             options={"temperature": 0.2},
         )
-        sources = [
-            Source(i, r.chunk.id, r.chunk.source, round(r.score, 4), r.chunk.text[:200])
-            for i, r in enumerate(retrieved, start=1)
-        ]
+        sources, seen = [], set()
+        for i, r in enumerate(retrieved, start=1):
+            if r.chunk.id in seen:  # same chunk retrieved twice: show it once
+                continue
+            seen.add(r.chunk.id)
+            sources.append(make_source(i, r))
         return Answer(gen.text, True, sources, gen, retrieval_latency, version)
 
 

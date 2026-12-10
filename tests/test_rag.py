@@ -9,11 +9,11 @@ import hashlib
 import pytest
 import requests
 
-from core.assistant import NO_CONTEXT_ANSWER, Assistant, build_user_prompt
+from core.assistant import NO_CONTEXT_ANSWER, Assistant, build_user_prompt, format_source_for_display
 from core.config import Settings
 from core.errors import (ModelConnectionError, ModelResponseError, ModelTimeoutError, RateLimitError)
 from core.wrapper import CappedOllamaClient, GenerationResult
-from rag.chunking import chunk_text
+from rag.chunking import chunk_document, chunk_text
 from rag.index import VectorIndex, build_index
 from rag.ingestion import chunk_documents, load_documents
 from rag.retrieval import Retriever
@@ -145,3 +145,66 @@ def test_embed_validates_payload():
     assert c.embed(["a"]) == [[1.0, 0.0]]
     with pytest.raises(ModelResponseError):
         c.embed(["a", "b"])  # count mismatch
+
+
+# ---------- SCRUM-61: source metadata (page, section, excerpt) ----------
+def test_pdf_chunks_keep_real_page_numbers_and_excerpt_has_no_marker():
+    text = "[Page 1]\nIntro text about onboarding.\n\n[Page 2]\nLaptops may be borrowed for 48 hours."
+    chunks = chunk_document("guide.pdf", text, 40, 0, {"extension": ".pdf"})
+    laptop = next(c for c in chunks if "Laptops" in c.text)
+    assert laptop.metadata["page_number"] == 2 and laptop.metadata["page_end"] == 2
+    assert chunks[0].metadata["page_number"] == 1
+    assert chunks[0].metadata["section"] is None
+
+
+def test_chunk_spanning_pages_records_range_and_non_pdf_has_no_page():
+    text = "[Page 1]\n" + "a " * 20 + "\n\n[Page 2]\n" + "b " * 20
+    spanning = chunk_document("x.pdf", text, 1000, 0, {"extension": ".pdf"})[0]
+    assert (spanning.metadata["page_number"], spanning.metadata["page_end"]) == (1, 2)
+    # a .txt that merely contains the words "[Page 5]" must not get a page number
+    txt = chunk_document("n.txt", "[Page 5]\nhello", 100, 0, {"extension": ".txt"})[0]
+    assert "page_number" not in txt.metadata
+    assert format_source_for_display({"source": "n.txt"})["page"] == "Unavailable"
+
+
+def test_markdown_section_is_taken_from_nearest_heading():
+    text = "# Loans\nLaptops are lent for 48 hours.\n\n## Meetings\nThe group meets on Tuesday."
+    chunks = chunk_document("a.md", text, 40, 0, {"extension": ".md"})
+    assert next(c for c in chunks if "Laptops" in c.text).metadata["section"] == "Loans"
+    assert next(c for c in chunks if "Tuesday" in c.text).metadata["section"] == "Meetings"
+
+
+def test_answer_sources_are_structured_and_match_retrieved_text(assistant):
+    a, client = assistant
+    ans = a.ask("How long can laptops be borrowed from the library?")
+    src = ans.sources[0]
+    assert src.source == "a.md" and src.page_number is None and "48 hours" in src.excerpt
+    d = src.to_dict()  # plain dict stored with the chat message
+    assert d["excerpt"] == src.excerpt and d["chunk_id"] == src.chunk_id
+    assert len({s.chunk_id for s in ans.sources}) == len(ans.sources)  # no duplicates
+
+
+def test_format_source_fallbacks_never_invent_values():
+    info = format_source_for_display({"source": "", "page_number": None, "section": None, "excerpt": "  "})
+    assert info == {"document": "Unknown document", "page": "Unavailable",
+                    "section": "Unavailable", "excerpt": ""}
+    assert format_source_for_display({"source": "a.pdf", "page_number": 3})["page"] == "3"
+    assert format_source_for_display({"source": "a.pdf", "page_number": 3, "page_end": 4})["page"] == "3-4"
+
+
+def test_real_pdf_page_survives_ingest_index_and_retrieval(tmp_path):
+    canvas = pytest.importorskip("reportlab.pdfgen.canvas")
+    pdf = canvas.Canvas(str(tmp_path / "handbook.pdf"))
+    pdf.drawString(72, 700, "Welcome to the handbook.")
+    pdf.showPage()
+    pdf.drawString(72, 700, "Laptops may be borrowed for 48 hours from the library.")
+    pdf.showPage()
+    pdf.save()
+    chunks = chunk_documents(load_documents(tmp_path), 60, 0)
+    idx = build_index(chunks, fake_embed, "fake-embed")
+    path = tmp_path / "idx.json"
+    idx.save(path)  # page metadata must survive the JSON index
+    retr = Retriever(VectorIndex.load(path), fake_embed, top_k=1, min_score=0.3)
+    ans = Assistant(FakeClient(), retr, {"system_prompt": "S"}).ask("laptops borrowed 48 hours library")
+    assert ans.sources[0].source == "handbook.pdf" and ans.sources[0].page_number == 2
+    assert "[Page" not in ans.sources[0].excerpt and "48 hours" in ans.sources[0].excerpt
