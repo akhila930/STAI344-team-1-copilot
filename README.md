@@ -225,3 +225,40 @@ Seeing that error means the app is working as designed. The error message even s
   Built with ☕, 🦙, and a healthy fear of prompt injection.<br/>
   <b>STAI344 · Team 1</b>
 </p>
+
+
+## Feature 8 — Hybrid search and reranking
+
+The RAG retriever now supports a two-branch retrieval pipeline:
+
+1. **Vector search** uses the existing embedding model and cosine similarity.
+2. **BM25 search** finds exact terms, names, codes and identifiers.
+3. **Reciprocal Rank Fusion (RRF)** merges both ranked lists without comparing their differently-scaled raw scores.
+4. **Optional CrossEncoder reranking** re-scores the fused candidates for query/chunk relevance.
+5. The final top chunks are passed to the existing answer-generation flow.
+
+Hybrid retrieval is enabled by default. Cross-encoder reranking is disabled by default so the application does not download/load a second model unless explicitly enabled. The BM25 implementation uses `rank-bm25` when installed and has a small pure-Python fallback for offline test environments.
+
+### Feature 8 configuration
+
+Add these variables to `.env` or the process environment:
+
+```env
+VECTOR_TOP_K=12
+BM25_TOP_K=12
+HYBRID_ENABLED=true
+RERANK_ENABLED=false
+RERANK_MODEL=cross-encoder/ms-marco-MiniLM-L-6-v2
+RERANK_TOP_N=4
+RRF_K=60
+```
+
+Install the new dependencies with:
+
+```bash
+pip install -r requirements.txt
+```
+
+To enable reranking, set `RERANK_ENABLED=true`. The first use of the configured CrossEncoder may download its model if it is not already cached. If `sentence-transformers` is unavailable while reranking is enabled, retrieval raises a clear configuration error rather than silently pretending reranking occurred.
+
+The existing vector-only behaviour can be selected with `HYBRID_ENABLED=false`. No UI, ingestion, chat-history, prompt, or document-storage behaviour was changed by this feature.

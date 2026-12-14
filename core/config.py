@@ -6,6 +6,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent  # repo root, so paths work from any CWD
 
 
+
 def _env(name: str, default, cast=str):
     raw = os.getenv(name)
     return default if raw in (None, "") else cast(raw)
@@ -25,12 +26,21 @@ class Settings:
     chunk_size: int = 800        # characters
     chunk_overlap: int = 100     # characters
     top_k: int = 4
-    min_score: float = 0.25      # cosine similarity floor; below this = "not supported by context"
+    min_score: float = 0.25
+    # Hybrid retrieval (Feature 8)
+    vector_top_k: int = 12
+    bm25_top_k: int = 12
+    hybrid_enabled: bool = True
+    rerank_enabled: bool = False
+    rerank_model: str = "cross-encoder/ms-marco-MiniLM-L-6-v2"
+    rerank_top_n: int = 4
+    rrf_k: int = 60      # cosine similarity floor; below this = "not supported by context"
     embed_batch_size: int = 16
     # --- paths ---
     docs_dir: Path = ROOT / "data" / "samples"
     index_path: Path = ROOT / "data" / "index" / "index.json"
     prompt_path: Path = ROOT / "prompts" / "v1_knowledge_assistant.yaml"
+    feedback_db_path: Path = ROOT / "data" / "feedback" / "feedback.db"
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -46,8 +56,16 @@ class Settings:
             chunk_overlap=_env("CHUNK_OVERLAP", d.chunk_overlap, int),
             top_k=_env("TOP_K", d.top_k, int),
             min_score=_env("MIN_SCORE", d.min_score, float),
+            vector_top_k=_env("VECTOR_TOP_K", d.vector_top_k, int),
+            bm25_top_k=_env("BM25_TOP_K", d.bm25_top_k, int),
+            hybrid_enabled=_env("HYBRID_ENABLED", d.hybrid_enabled, lambda v: v.lower() in ("1", "true", "yes", "on")),
+            rerank_enabled=_env("RERANK_ENABLED", d.rerank_enabled, lambda v: v.lower() in ("1", "true", "yes", "on")),
+            rerank_model=_env("RERANK_MODEL", d.rerank_model),
+            rerank_top_n=_env("RERANK_TOP_N", d.rerank_top_n, int),
+            rrf_k=_env("RRF_K", d.rrf_k, int),
             embed_batch_size=_env("EMBED_BATCH_SIZE", d.embed_batch_size, int),
             docs_dir=Path(_env("DOCS_DIR", d.docs_dir)),
             index_path=Path(_env("INDEX_PATH", d.index_path)),
             prompt_path=Path(_env("PROMPT_PATH", d.prompt_path)),
+            feedback_db_path=Path(_env("FEEDBACK_DB_PATH", d.feedback_db_path)),
         )

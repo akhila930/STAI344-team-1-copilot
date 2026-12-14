@@ -8,3 +8,6 @@ pandas>=2.0.0
 openpyxl>=3.1.0
 python-pptx>=0.6.23
 Pillow>=10.0.0
+ollama==0.1.0
+
+\n# Feature 8: keyword retrieval and optional cross-encoder reranking\nrank-bm25>=0.2.2\nsentence-transformers>=2.7.0\n
