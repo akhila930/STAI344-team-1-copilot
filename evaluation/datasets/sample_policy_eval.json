@@ -1,0 +1,21 @@
+{
+  "dataset_name": "Sample Study Group Handbook",
+  "description": "Small repeatable smoke-test dataset for data/samples/sample_policy.md. Replace or extend with reviewed questions for meaningful benchmarking.",
+  "examples": [
+    {
+      "question": "When does the study group meet?",
+      "expected_answer": "The study group meets every Tuesday at 6 PM in Room 204.",
+      "expected_document": "sample_policy.md"
+    },
+    {
+      "question": "What is the penalty for submitting work late?",
+      "expected_answer": "Late work loses 10 percent per day, up to a maximum of three days. After three days the submission is not accepted.",
+      "expected_document": "sample_policy.md"
+    },
+    {
+      "question": "How long can a laptop be borrowed from the library?",
+      "expected_answer": "Laptops may be borrowed for up to 48 hours and must be returned with the charger.",
+      "expected_document": "sample_policy.md"
+    }
+  ]
+}

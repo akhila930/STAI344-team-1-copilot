@@ -117,18 +117,28 @@ source .venv/bin/activate        # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
 ```
 
-### 3️⃣ Launch the copilot
+### 3️⃣ Launch the copilot and evaluation dashboard
 ```bash
-# Run from the repo root so the prompt file can be found
-streamlit run app/ui.py
+# Run from the repository root. This is the integrated chat UI entry point.
+streamlit run "basic ui/app.py"
 ```
-Open the URL Streamlit prints (usually `http://localhost:8501`) and start asking. 🎉
+Open the URL Streamlit prints (usually `http://localhost:8501`). The Streamlit Pages navigation includes **RAG Evaluation**.
 
-### 4️⃣ Run the guardrail tests
+### 4️⃣ Run the evaluation dashboard
+- Select `sample_policy_eval.json` for a small smoke test, or upload your own JSON dataset.
+- Compare vector-only and hybrid retrieval on the same questions; optionally include Cross-Encoder reranking.
+- Enable answer generation to calculate answer-quality and grounding indicators. This uses the configured local Ollama model and is subject to its rate limit.
+- Runs and per-question results are saved locally in `data/evaluation/evaluation_runs.db`.
+
+Dataset format: see `evaluation/datasets/dataset_template.json`. Each example needs `question` and `expected_document`; `expected_answer` supports answer-quality checks and `expected_page` enables page-aware retrieval evaluation.
+
+**Metric note:** Recall@k, Hit Rate@k, MRR and nDCG@k are based on the expected document/page labels. Answer correctness and relevance are token-overlap proxies; grounding overlap is a heuristic support indicator, not a semantic faithfulness score. Use a reviewed dataset and inspect failed examples before claiming one configuration is better.
+
+### 5️⃣ Run the tests
 ```bash
-pytest evals/ -v
+pytest tests/ -v
 ```
-> ⚠️ Ollama must be running for the tests too, since they hit the real model.
+> Most unit tests use local fixtures/mocks. The separate `evals/` guardrail suite may require Ollama and the configured model.
 
 ---
 

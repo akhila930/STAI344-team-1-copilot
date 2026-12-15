@@ -1,0 +1,11 @@
+{
+  "dataset_name": "My RAG evaluation set",
+  "examples": [
+    {
+      "question": "What is the leave carry-forward policy?",
+      "expected_answer": "The reference answer or key facts.",
+      "expected_document": "leave_policy.pdf",
+      "expected_page": 5
+    }
+  ]
+}

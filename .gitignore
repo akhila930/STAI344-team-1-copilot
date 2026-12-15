@@ -5,3 +5,6 @@ __pycache__/
 .env
 data/index/*.json
 data/feedback/*.db*
+
+# Local evaluation history
+data/evaluation/*.db*
