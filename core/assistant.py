@@ -110,6 +110,81 @@ class Assistant:
     def __init__(self, client: CappedOllamaClient, retriever: Retriever, prompt: dict):
         self.client, self.retriever, self.prompt = client, retriever, prompt
 
+    def ask_stream(self, question: str, conversation_id: Optional[str] = None):
+        """Stream a RAG answer as token/source_metadata/completed/error events.
+
+        Retrieval and guardrails run before generation. A completed event always
+        carries the final validated Answer; callers should persist only that event.
+        """
+        version = f"{self.prompt.get('prompt_id', '?')}:v{self.prompt.get('version', '?')}"
+        valid_query, query_reason = validate_query(question)
+        if not valid_query:
+            answer = Answer(
+                build_refusal(query_reason or "Invalid question"), False, [], None, 0.0, version,
+                {"status": "refused", "stage": "query_validation", "reason": query_reason},
+            )
+            yield {"event": "completed", "answer": answer}
+            return
+
+        try:
+            started = time.monotonic()
+            retrieved = self.retriever.retrieve(question)
+            retrieval_latency = time.monotonic() - started
+            settings = getattr(self.retriever, "guardrail_settings", None)
+            min_overlap = getattr(settings, "guardrail_min_overlap", 0.20)
+            assessment = assess_retrieval_confidence(retrieved, question, min_overlap)
+            if not assessment.sufficient:
+                answer = Answer(
+                    build_refusal(assessment.reason), False, [], None, retrieval_latency, version,
+                    {"status": "refused", "stage": "retrieval_confidence", **assessment.to_dict()},
+                )
+                yield {"event": "completed", "answer": answer}
+                return
+
+            sources, seen = [], set()
+            for i, result in enumerate(retrieved, start=1):
+                if result.chunk.id in seen:
+                    continue
+                seen.add(result.chunk.id)
+                sources.append(make_source(i, result))
+            yield {"event": "source_metadata", "sources": [src.to_dict() for src in sources]}
+
+            pieces = []
+            generation = None
+            for event in self.client.generate_stream(
+                build_user_prompt(question, retrieved),
+                system=self.prompt["system_prompt"],
+                options={"temperature": 0.0},
+            ):
+                if event.get("event") == "token":
+                    token = event.get("text", "")
+                    if token:
+                        pieces.append(token)
+                        yield {"event": "token", "text": token}
+                elif event.get("event") == "completed":
+                    generation = event.get("result")
+
+            if generation is None:
+                raise AppError("The model stream ended before a completed response was received.")
+
+            source_validation = validate_answer_sources(generation.text, retrieved)
+            if not source_validation.valid:
+                answer = Answer(
+                    build_refusal(source_validation.reason), False, [], generation,
+                    retrieval_latency, version,
+                    {"status": "refused", "stage": "source_validation", **source_validation.to_dict()},
+                )
+            else:
+                answer = Answer(
+                    generation.text, True, sources, generation, retrieval_latency, version,
+                    {"status": "passed", "stage": "complete",
+                     "retrieval": assessment.to_dict(), "sources": source_validation.to_dict()},
+                )
+            yield {"event": "completed", "answer": answer}
+        except Exception as exc:
+            # No completed event is emitted: the UI must not store partial tokens as an answer.
+            yield {"event": "error", "error": str(exc)}
+
     def ask(self, question: str) -> Answer:
         version = f"{self.prompt.get('prompt_id', '?')}:v{self.prompt.get('version', '?')}"
 

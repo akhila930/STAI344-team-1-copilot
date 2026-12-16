@@ -60,6 +60,23 @@ class MockClient:
         "I can show the chat interface in preview mode, but model inference is disabled.",
     ]
 
+    def generate_stream(self, prompt: str, system_prompt: str = ""):
+        """Simulated progressive text stream for preview mode."""
+        start = time.time()
+        answer = random.choice(self.REPLIES)
+        words = answer.split(" ")
+        for index, word in enumerate(words):
+            time.sleep(0.04)
+            yield {"event": "token", "text": word + (" " if index < len(words) - 1 else "")}
+        yield {
+            "event": "completed", "text": answer,
+            "metrics": {
+                "latency_ms": (time.time() - start) * 1000,
+                "simulated_prompt_tokens": max(1, len(prompt.split())),
+                "simulated_completion_tokens": len(answer.split()),
+            },
+        }
+
     def generate(self, prompt: str, system_prompt: str = "", images=None) -> dict:
         start = time.time()
         time.sleep(random.uniform(0.3, 0.7))
@@ -334,41 +351,114 @@ if question:
                 "role": "assistant", "content": response_text, "error": True,
             })
         elif use_rag and not image_payloads and not attachment_context and not PREVIEW:
-            with st.spinner("Searching documents…"):
-                try:
-                    rag_message = ask_rag(question)
-                except AppError as exc:
-                    rag_message = {"role": "assistant", "content": str(exc), "error": True}
-            if rag_message.get("error"):
-                st.error(rag_message["content"])
-            else:
-                st.markdown(rag_message["content"])
-            st.session_state.messages.append(rag_message)
+            assistant = None
+            streamed_text = ""
+            rag_message = None
+            answer_placeholder = st.empty()
+            status = st.status("Searching documents…", expanded=False)
+            try:
+                assistant = get_assistant()
+                for event in assistant.ask_stream(question):
+                    event_type = event.get("event")
+                    if event_type == "source_metadata":
+                        status.update(label="Generating answer…", state="running")
+                    elif event_type == "token":
+                        streamed_text += event.get("text", "")
+                        answer_placeholder.markdown(streamed_text + "▌")
+                    elif event_type == "completed":
+                        answer = event["answer"]
+                        # Replace any interim text with the final, source-validated answer.
+                        answer_placeholder.markdown(answer.text)
+                        rag_message = {
+                            "role": "assistant", "content": answer.text,
+                            "sources": [source.to_dict() for source in answer.sources],
+                            "show_sources": False, "guardrail": answer.guardrail_outcome,
+                        }
+                        if answer.generation:
+                            rag_message["metrics"] = {
+                                "latency_ms": answer.generation.latency_s * 1000,
+                                "simulated_prompt_tokens": answer.generation.prompt_tokens,
+                                "simulated_completion_tokens": answer.generation.completion_tokens,
+                            }
+                    elif event_type == "error":
+                        raise RuntimeError(event.get("error", "Streaming generation failed."))
+                status.update(label="Response complete", state="complete")
+                if rag_message is None:
+                    raise RuntimeError("The response stream ended without a completed answer.")
+                st.session_state.messages.append(rag_message)
+                if rag_message.get("metrics"):
+                    render_meta(rag_message["metrics"])
+                if "sources" in rag_message:
+                    render_sources(rag_message, len(st.session_state.messages) - 1)
+            except Exception as exc:
+                status.update(label="Response interrupted", state="error")
+                error_text = f"The response could not be completed: {exc}"
+                answer_placeholder.error(error_text)
+                # Persist only the error, never the partial streamed text.
+                st.session_state.messages.append({
+                    "role": "assistant", "content": error_text, "error": True,
+                })
         else:
-            with st.spinner("Analysing your message and attachments…"):
-                try:
-                    if image_payloads:
+            if image_payloads:
+                # Vision requests retain the established non-streaming path.
+                with st.spinner("Analysing your message and attachments…"):
+                    try:
                         active_client = get_client(VISION_MODEL_NAME)
-                        result = active_client.generate(prompt, load_system_prompt(str(PROMPT_PATH)), images=image_payloads)
-                    else:
-                        active_client = get_client(MODEL_NAME)
-                        result = active_client.generate(prompt, load_system_prompt(str(PROMPT_PATH)))
-                except Exception as exc:
-                    result = {"error": str(exc)}
-
-            if "error" in result:
-                response_text = result["error"]
-                st.error(response_text)
-                st.session_state.messages.append({
-                    "role": "assistant", "content": response_text, "error": True,
-                })
+                        result = active_client.generate(
+                            prompt, load_system_prompt(str(PROMPT_PATH)), images=image_payloads
+                        )
+                    except Exception as exc:
+                        result = {"error": str(exc)}
+                if "error" in result:
+                    response_text = result["error"]
+                    st.error(response_text)
+                    st.session_state.messages.append({
+                        "role": "assistant", "content": response_text, "error": True,
+                    })
+                else:
+                    response_text = result["text"]
+                    st.markdown(response_text)
+                    render_meta(result["metrics"])
+                    st.session_state.messages.append({
+                        "role": "assistant", "content": response_text, "metrics": result["metrics"],
+                    })
             else:
-                response_text = result["text"]
-                st.markdown(response_text)
-                render_meta(result["metrics"])
-                st.session_state.messages.append({
-                    "role": "assistant",
-                    "content": response_text,
-                    "metrics": result["metrics"],
-                })
+                # Text-only chat streams progressively. Only completed output is persisted.
+                active_client = get_client(MODEL_NAME)
+                answer_placeholder = st.empty()
+                status = st.status("Generating response…", expanded=False)
+                streamed_text = ""
+                completed_result = None
+                stream_error = None
+                try:
+                    for event in active_client.generate_stream(
+                        prompt, load_system_prompt(str(PROMPT_PATH))
+                    ):
+                        if event.get("event") == "token":
+                            streamed_text += event.get("text", "")
+                            answer_placeholder.markdown(streamed_text + "▌")
+                        elif event.get("event") == "completed":
+                            completed_result = event
+                        elif event.get("event") == "error":
+                            stream_error = event.get("error", "Streaming failed.")
+                            break
+                except Exception as exc:
+                    stream_error = str(exc)
+
+                if stream_error or completed_result is None:
+                    status.update(label="Response interrupted", state="error")
+                    response_text = stream_error or "The response stream ended before completion."
+                    answer_placeholder.error(response_text)
+                    st.session_state.messages.append({
+                        "role": "assistant", "content": response_text, "error": True,
+                    })
+                else:
+                    status.update(label="Response complete", state="complete")
+                    response_text = completed_result["text"]
+                    answer_placeholder.markdown(response_text)
+                    render_meta(completed_result["metrics"])
+                    st.session_state.messages.append({
+                        "role": "assistant", "content": response_text,
+                        "metrics": completed_result["metrics"],
+                    })
     st.rerun()
