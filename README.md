@@ -272,3 +272,11 @@ pip install -r requirements.txt
 To enable reranking, set `RERANK_ENABLED=true`. The first use of the configured CrossEncoder may download its model if it is not already cached. If `sentence-transformers` is unavailable while reranking is enabled, retrieval raises a clear configuration error rather than silently pretending reranking occurred.
 
 The existing vector-only behaviour can be selected with `HYBRID_ENABLED=false`. No UI, ingestion, chat-history, prompt, or document-storage behaviour was changed by this feature.
+
+## 🛡️ Feature 10 — Hallucination Prevention
+
+The indexed-document RAG path validates questions, checks whether retrieved chunks contain enough query-specific evidence, and refuses unsupported questions before calling the LLM. Generated answers must cite references from the retrieved result list; explicit document filenames and page numbers are checked against the cited chunks. The versioned knowledge-assistant prompt treats retrieved content as untrusted data, rejects instructions embedded in documents, and directs the model to explain conflicting evidence rather than guess.
+
+Configure the evidence-overlap threshold with `GUARDRAIL_MIN_OVERLAP` (default `0.20`). The check is a conservative lexical heuristic and should be tuned against a fixed evaluation dataset. Guardrails reduce hallucination risk but cannot guarantee factual correctness; citation validation confirms reference membership, not semantic entailment of every claim.
+
+See [`docs/hallucination-prevention.md`](docs/hallucination-prevention.md) for implementation details and tests.

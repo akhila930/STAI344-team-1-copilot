@@ -95,6 +95,7 @@ def ask_rag(question: str) -> dict:
         "content": answer.text,
         "sources": [source.to_dict() for source in answer.sources],
         "show_sources": False,
+        "guardrail": answer.guardrail_outcome,
     }
     if answer.generation:
         message["metrics"] = {

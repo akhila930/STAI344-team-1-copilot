@@ -34,7 +34,8 @@ class Settings:
     rerank_enabled: bool = False
     rerank_model: str = "cross-encoder/ms-marco-MiniLM-L-6-v2"
     rerank_top_n: int = 4
-    rrf_k: int = 60      # cosine similarity floor; below this = "not supported by context"
+    rrf_k: int = 60
+    guardrail_min_overlap: float = 0.20
     embed_batch_size: int = 16
     # --- paths ---
     docs_dir: Path = ROOT / "data" / "samples"
@@ -63,6 +64,7 @@ class Settings:
             rerank_model=_env("RERANK_MODEL", d.rerank_model),
             rerank_top_n=_env("RERANK_TOP_N", d.rerank_top_n, int),
             rrf_k=_env("RRF_K", d.rrf_k, int),
+            guardrail_min_overlap=_env("GUARDRAIL_MIN_OVERLAP", d.guardrail_min_overlap, float),
             embed_batch_size=_env("EMBED_BATCH_SIZE", d.embed_batch_size, int),
             docs_dir=Path(_env("DOCS_DIR", d.docs_dir)),
             index_path=Path(_env("INDEX_PATH", d.index_path)),
