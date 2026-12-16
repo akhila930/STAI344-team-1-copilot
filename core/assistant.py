@@ -181,5 +181,17 @@ def build_assistant(settings: Optional[Settings] = None,
             f"Index was built with '{index.embed_model}' but config uses '{settings.embed_model}'. "
             "Re-run `python -m scripts.ingest`."
         )
-    retriever = Retriever(index, client.embed, settings.top_k, settings.min_score)
+    retriever = Retriever(
+        index=index,
+        embed_fn=client.embed,
+        top_k=settings.top_k,
+        min_score=settings.min_score,
+        vector_top_k=settings.vector_top_k,
+        bm25_top_k=settings.bm25_top_k,
+        rerank_enabled=settings.rerank_enabled,
+        rerank_model=settings.rerank_model,
+        rerank_top_n=settings.rerank_top_n,
+        hybrid_enabled=settings.hybrid_enabled,
+        rrf_k=settings.rrf_k,
+    )
     return Assistant(client, retriever, load_prompt(settings.prompt_path))
