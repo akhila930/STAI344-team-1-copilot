@@ -33,6 +33,7 @@ class Settings:
     index_path: Path = ROOT / "data" / "index" / "index.json"
     prompt_path: Path = ROOT / "prompts" / "v1_knowledge_assistant.yaml"
     feedback_db_path: Path = ROOT / "data" / "feedback" / "feedback.db"
+    manifest_path: Path = ROOT / "data" / "index" / "documents.json"  # document inventory (SCRUM-63)
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -53,4 +54,5 @@ class Settings:
             index_path=Path(_env("INDEX_PATH", d.index_path)),
             prompt_path=Path(_env("PROMPT_PATH", d.prompt_path)),
             feedback_db_path=Path(_env("FEEDBACK_DB_PATH", d.feedback_db_path)),
+            manifest_path=Path(_env("MANIFEST_PATH", d.manifest_path)),
         )
