@@ -69,7 +69,7 @@ def test_grounded_answer_has_sources(assistant):
     a, client = assistant
     ans = a.ask("How long can laptops be borrowed from the library?")
     assert ans.grounded and ans.sources[0].source == "a.md"
-    assert "Reference context" in client.calls[0][0] and client.calls[0][1] == "SYS"
+    assert "RETRIEVED CONTEXT" in client.calls[0][0] and client.calls[0][1] == "SYS"
 
 
 def test_unanswerable_skips_model(assistant):
