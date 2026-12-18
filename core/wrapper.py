@@ -72,6 +72,93 @@ class CappedOllamaClient:
             c = int(len(text.split()) * 1.3)
         return GenerationResult(text.strip(), latency, int(p), int(c), estimated, self.settings.model)
 
+    def generate_stream(
+        self, prompt: str, system: Optional[str] = None, options: Optional[dict] = None
+    ):
+        """Yield token events from Ollama, followed by a completed GenerationResult event.
+
+        Each event is a dict: {"event": "token", "text": ...} or
+        {"event": "completed", "result": GenerationResult}. Exceptions use the
+        same typed errors as generate(); callers must not persist partial output.
+        """
+        self._check_rate_limit()
+        payload = {"model": self.settings.model, "prompt": prompt, "stream": True}
+        if system:
+            payload["system"] = system
+        if options:
+            payload["options"] = options
+
+        start = self._clock()
+        response = None
+        pieces = []
+        prompt_tokens = completion_tokens = None
+        try:
+            try:
+                response = self._session.post(
+                    self.settings.ollama_base_url + "/api/generate",
+                    json=payload, timeout=self.settings.timeout_s, stream=True,
+                )
+            except requests.exceptions.Timeout as exc:
+                raise ModelTimeoutError(
+                    f"Ollama timed out after {self.settings.timeout_s}s."
+                ) from exc
+            except requests.exceptions.ConnectionError as exc:
+                raise ModelConnectionError(
+                    f"Cannot reach Ollama at {self.settings.ollama_base_url}. Is `ollama serve` running?"
+                ) from exc
+            except requests.exceptions.RequestException as exc:
+                raise ModelResponseError(f"Request to Ollama failed: {exc}") from exc
+
+            if response.status_code != 200:
+                hint = " (model not pulled? run `ollama pull <model>`)" if response.status_code == 404 else ""
+                raise ModelResponseError(
+                    f"Ollama returned HTTP {response.status_code}{hint}: {getattr(response, 'text', '')[:200]}"
+                )
+
+            try:
+                for raw_line in response.iter_lines(decode_unicode=True):
+                    if not raw_line:
+                        continue
+                    if isinstance(raw_line, bytes):
+                        raw_line = raw_line.decode("utf-8")
+                    try:
+                        item = __import__("json").loads(raw_line)
+                    except (TypeError, ValueError) as exc:
+                        raise ModelResponseError("Ollama returned an invalid streaming JSON line.") from exc
+                    if item.get("error"):
+                        raise ModelResponseError(f"Ollama streaming error: {item['error']}")
+                    token = item.get("response", "")
+                    if token:
+                        pieces.append(token)
+                        yield {"event": "token", "text": token}
+                    if item.get("done"):
+                        prompt_tokens = item.get("prompt_eval_count")
+                        completion_tokens = item.get("eval_count")
+            except requests.exceptions.Timeout as exc:
+                raise ModelTimeoutError(
+                    f"Ollama timed out after {self.settings.timeout_s}s."
+                ) from exc
+            except requests.exceptions.RequestException as exc:
+                raise ModelConnectionError(f"Ollama streaming connection failed: {exc}") from exc
+
+            text = "".join(pieces).strip()
+            if not text:
+                raise ModelResponseError("Ollama stream completed without any response text.")
+            estimated = prompt_tokens is None or completion_tokens is None
+            if estimated:
+                prompt_tokens = int(len((system or "").split() + prompt.split()) * 1.3)
+                completion_tokens = int(len(text.split()) * 1.3)
+            result = GenerationResult(
+                text, self._clock() - start, int(prompt_tokens), int(completion_tokens),
+                estimated, self.settings.model,
+            )
+            yield {"event": "completed", "result": result}
+        finally:
+            if response is not None:
+                close = getattr(response, "close", None)
+                if callable(close):
+                    close()
+
     def embed(self, texts: list[str]) -> list[list[float]]:
         """Embed a batch of texts. Not rate-limited (used for bulk ingestion)."""
         if not texts:

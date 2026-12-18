@@ -34,6 +34,8 @@ class Settings:
     rerank_enabled: bool = False
     rerank_model: str = "cross-encoder/ms-marco-MiniLM-L-6-v2"
     rerank_top_n: int = 4
+    rrf_k: int = 60
+    guardrail_min_overlap: float = 0.20
     rrf_k: int = 60      # cosine similarity floor; below this = "not supported by context"
     embed_batch_size: int = 16
     # --- paths ---
@@ -41,6 +43,7 @@ class Settings:
     index_path: Path = ROOT / "data" / "index" / "index.json"
     prompt_path: Path = ROOT / "prompts" / "v1_knowledge_assistant.yaml"
     feedback_db_path: Path = ROOT / "data" / "feedback" / "feedback.db"
+    manifest_path: Path = ROOT / "data" / "index" / "documents.json"  # document inventory (SCRUM-63)
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -63,9 +66,11 @@ class Settings:
             rerank_model=_env("RERANK_MODEL", d.rerank_model),
             rerank_top_n=_env("RERANK_TOP_N", d.rerank_top_n, int),
             rrf_k=_env("RRF_K", d.rrf_k, int),
+            guardrail_min_overlap=_env("GUARDRAIL_MIN_OVERLAP", d.guardrail_min_overlap, float),
             embed_batch_size=_env("EMBED_BATCH_SIZE", d.embed_batch_size, int),
             docs_dir=Path(_env("DOCS_DIR", d.docs_dir)),
             index_path=Path(_env("INDEX_PATH", d.index_path)),
             prompt_path=Path(_env("PROMPT_PATH", d.prompt_path)),
             feedback_db_path=Path(_env("FEEDBACK_DB_PATH", d.feedback_db_path)),
+            manifest_path=Path(_env("MANIFEST_PATH", d.manifest_path)),
         )

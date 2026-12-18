@@ -8,6 +8,7 @@ from pathlib import Path
 
 from core.assistant import build_user_prompt, load_prompt
 from core.config import Settings
+from core.guardrails import assess_retrieval_confidence, build_refusal, validate_answer_sources
 from core.wrapper import CappedOllamaClient
 from evaluation.metrics import grounding_overlap, overlap_ratio, retrieval_metrics, token_f1
 from evaluation.reporting import save_run
@@ -76,6 +77,7 @@ def run_evaluation(dataset: dict, settings: Settings | None = None, client=None,
                 "retrieved": [],
                 "error": None,
                 "answer": None,
+                "guardrail_outcome": None,
                 "metrics": {},
             }
             started = time.perf_counter()
@@ -118,6 +120,41 @@ def run_evaluation(dataset: dict, settings: Settings | None = None, client=None,
                         )
                     else:
                         record["answer"] = ""
+                assessment = assess_retrieval_confidence(
+                    retrieved, sample["question"], settings.guardrail_min_overlap
+                )
+                record["guardrail_outcome"] = {
+                    "status": "passed" if assessment.sufficient else "refused",
+                    "stage": "retrieval_confidence", **assessment.to_dict(),
+                }
+
+                if generate_answers:
+                    if assessment.sufficient:
+                        generation = client.generate(
+                            build_user_prompt(sample["question"], retrieved),
+                            system=prompt["system_prompt"], options={"temperature": 0.0},
+                        )
+                        source_validation = validate_answer_sources(generation.text, retrieved)
+                        record["guardrail_outcome"] = {
+                            "status": "passed" if source_validation.valid else "refused",
+                            "stage": "source_validation", "retrieval": assessment.to_dict(),
+                            "sources": source_validation.to_dict(),
+                        }
+                        record["answer"] = generation.text if source_validation.valid else build_refusal(source_validation.reason)
+                        generation_times.append(generation.latency_s)
+                        record["metrics"]["generation_latency_ms"] = round(generation.latency_s * 1000, 2)
+                        record["metrics"]["answer_correctness_f1"] = token_f1(
+                            sample.get("expected_answer", ""), record["answer"]
+                        )
+                        record["metrics"]["answer_relevance_overlap"] = overlap_ratio(
+                            sample["question"], record["answer"]
+                        )
+                        evidence = "\n".join(item.chunk.text for item in retrieved)
+                        record["metrics"]["grounding_overlap_proxy"] = grounding_overlap(
+                            record["answer"], evidence
+                        )
+                    else:
+                        record["answer"] = build_refusal(assessment.reason)
                         record["metrics"]["answer_correctness_f1"] = None
                         record["metrics"]["answer_relevance_overlap"] = None
                         record["metrics"]["grounding_overlap_proxy"] = None
@@ -137,6 +174,9 @@ def run_evaluation(dataset: dict, settings: Settings | None = None, client=None,
         )
         aggregate["evaluated_questions"] = len(examples)
         aggregate["failed_questions"] = sum(bool(e["error"]) for e in examples)
+        aggregate["guardrail_refusal_rate"] = round(
+            sum((e.get("guardrail_outcome") or {}).get("status") == "refused" for e in examples) / len(examples), 4
+        )
         aggregate["answer_generation_enabled"] = bool(generate_answers)
         configs[mode] = {"metrics": aggregate, "examples": examples}
 
@@ -156,6 +196,7 @@ def run_evaluation(dataset: dict, settings: Settings | None = None, client=None,
                 "bm25_top_k": settings.bm25_top_k, "min_score": settings.min_score,
                 "rerank_model": settings.rerank_model,
                 "rerank_top_n": settings.rerank_top_n, "rrf_k": settings.rrf_k,
+                "guardrail_min_overlap": settings.guardrail_min_overlap,
             },
             "answer_generation_enabled": bool(generate_answers),
         },
