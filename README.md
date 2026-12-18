@@ -134,6 +134,9 @@ Dataset format: see `evaluation/datasets/dataset_template.json`. Each example ne
 
 **Metric note:** Recall@k, Hit Rate@k, MRR and nDCG@k are based on the expected document/page labels. Answer correctness and relevance are token-overlap proxies; grounding overlap is a heuristic support indicator, not a semantic faithfulness score. Use a reviewed dataset and inspect failed examples before claiming one configuration is better.
 
+
+**Metric note:** Recall@k, Hit Rate@k, MRR and nDCG@k are based on the expected document/page labels. Answer correctness and relevance are token-overlap proxies; grounding overlap is a heuristic support indicator, not a semantic faithfulness score. Use a reviewed dataset and inspect failed examples before claiming one configuration is better.
+
 ### 5️⃣ Run the tests
 ```bash
 pytest tests/ -v

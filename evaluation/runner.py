@@ -98,6 +98,28 @@ def run_evaluation(dataset: dict, settings: Settings | None = None, client=None,
                     all_chunks=index.chunks,
                 ))
                 record["metrics"]["retrieval_latency_ms"] = round(retrieval_s * 1000, 2)
+
+                if generate_answers:
+                    if retrieved:
+                        generation = client.generate(
+                            build_user_prompt(sample["question"], retrieved),
+                            system=prompt["system_prompt"], options={"temperature": 0.2},
+                        )
+                        record["answer"] = generation.text
+                        generation_times.append(generation.latency_s)
+                        record["metrics"]["generation_latency_ms"] = round(generation.latency_s * 1000, 2)
+                        record["metrics"]["answer_correctness_f1"] = token_f1(
+                            sample.get("expected_answer", ""), generation.text
+                        )
+                        record["metrics"]["answer_relevance_overlap"] = overlap_ratio(
+                            sample["question"], generation.text
+                        )
+                        evidence = "\n".join(item.chunk.text for item in retrieved)
+                        record["metrics"]["grounding_overlap_proxy"] = grounding_overlap(
+                            generation.text, evidence
+                        )
+                    else:
+                        record["answer"] = ""
                 assessment = assess_retrieval_confidence(
                     retrieved, sample["question"], settings.guardrail_min_overlap
                 )

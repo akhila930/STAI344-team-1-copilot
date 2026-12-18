@@ -47,6 +47,7 @@ class FakeClient:
         return [[1.0, 0.0] for _ in texts]
 
     def generate(self, prompt, system=None, options=None):
+        return GenerationResult("The group meets Tuesday at 6 PM.", .02, 10, 8, True, "fake-model")
         return GenerationResult("The group meets Tuesday at 6 PM [1].", .02, 10, 8, True, "fake-model")
 
 
@@ -75,6 +76,7 @@ def test_runner_compares_configs_and_persists_run(tmp_path):
                          db_path=db_path)
     assert set(run["config_results"]) == {"vector_only", "hybrid"}
     assert run["config_results"]["vector_only"]["metrics"]["recall@5"] == 1
+    assert run["config_results"]["vector_only"]["examples"][0]["answer"]
     example = run["config_results"]["vector_only"]["examples"][0]
     assert example["answer"] and example["guardrail_outcome"]["status"] == "passed"
     assert "guardrail_refusal_rate" in run["config_results"]["vector_only"]["metrics"]
