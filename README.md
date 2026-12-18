@@ -134,6 +134,9 @@ Dataset format: see `evaluation/datasets/dataset_template.json`. Each example ne
 
 **Metric note:** Recall@k, Hit Rate@k, MRR and nDCG@k are based on the expected document/page labels. Answer correctness and relevance are token-overlap proxies; grounding overlap is a heuristic support indicator, not a semantic faithfulness score. Use a reviewed dataset and inspect failed examples before claiming one configuration is better.
 
+
+**Metric note:** Recall@k, Hit Rate@k, MRR and nDCG@k are based on the expected document/page labels. Answer correctness and relevance are token-overlap proxies; grounding overlap is a heuristic support indicator, not a semantic faithfulness score. Use a reviewed dataset and inspect failed examples before claiming one configuration is better.
+
 ### 5️⃣ Run the tests
 ```bash
 pytest tests/ -v
@@ -280,3 +283,17 @@ The indexed-document RAG path validates questions, checks whether retrieved chun
 Configure the evidence-overlap threshold with `GUARDRAIL_MIN_OVERLAP` (default `0.20`). The check is a conservative lexical heuristic and should be tuned against a fixed evaluation dataset. Guardrails reduce hallucination risk but cannot guarantee factual correctness; citation validation confirms reference membership, not semantic entailment of every claim.
 
 See [`docs/hallucination-prevention.md`](docs/hallucination-prevention.md) for implementation details and tests.
+
+## ⚡ Feature 11 — Streaming Responses
+
+Text responses now render progressively in the active Streamlit chat UI. The Ollama wrappers expose streaming generation while retaining the existing non-streaming `generate()` method. The RAG assistant performs query validation, retrieval and retrieval-confidence checks before generation, emits source metadata, streams tokens, and returns a final source-validated answer.
+
+The UI persists only a completed response. If generation is interrupted or the stream fails, partial generated text is not saved as a completed answer; an error message is shown instead. Image/vision requests continue to use the existing non-streaming path.
+
+The streaming event contract uses `token`, `source_metadata`, `completed`, and `error` events. See [`docs/streaming-responses.md`](docs/streaming-responses.md). Run the automated streaming tests with:
+
+```bash
+pytest tests/test_streaming.py -q
+```
+
+Live streaming requires Ollama to be running with the configured model available.
