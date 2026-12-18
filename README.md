@@ -117,18 +117,28 @@ source .venv/bin/activate        # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
 ```
 
-### 3️⃣ Launch the copilot
+### 3️⃣ Launch the copilot and evaluation dashboard
 ```bash
-# Run from the repo root so the prompt file can be found
-streamlit run app/ui.py
+# Run from the repository root. This is the integrated chat UI entry point.
+streamlit run "basic ui/app.py"
 ```
-Open the URL Streamlit prints (usually `http://localhost:8501`) and start asking. 🎉
+Open the URL Streamlit prints (usually `http://localhost:8501`). The Streamlit Pages navigation includes **RAG Evaluation**.
 
-### 4️⃣ Run the guardrail tests
+### 4️⃣ Run the evaluation dashboard
+- Select `sample_policy_eval.json` for a small smoke test, or upload your own JSON dataset.
+- Compare vector-only and hybrid retrieval on the same questions; optionally include Cross-Encoder reranking.
+- Enable answer generation to calculate answer-quality and grounding indicators. This uses the configured local Ollama model and is subject to its rate limit.
+- Runs and per-question results are saved locally in `data/evaluation/evaluation_runs.db`.
+
+Dataset format: see `evaluation/datasets/dataset_template.json`. Each example needs `question` and `expected_document`; `expected_answer` supports answer-quality checks and `expected_page` enables page-aware retrieval evaluation.
+
+**Metric note:** Recall@k, Hit Rate@k, MRR and nDCG@k are based on the expected document/page labels. Answer correctness and relevance are token-overlap proxies; grounding overlap is a heuristic support indicator, not a semantic faithfulness score. Use a reviewed dataset and inspect failed examples before claiming one configuration is better.
+
+### 5️⃣ Run the tests
 ```bash
-pytest evals/ -v
+pytest tests/ -v
 ```
-> ⚠️ Ollama must be running for the tests too, since they hit the real model.
+> Most unit tests use local fixtures/mocks. The separate `evals/` guardrail suite may require Ollama and the configured model.
 
 ---
 
@@ -262,3 +272,25 @@ pip install -r requirements.txt
 To enable reranking, set `RERANK_ENABLED=true`. The first use of the configured CrossEncoder may download its model if it is not already cached. If `sentence-transformers` is unavailable while reranking is enabled, retrieval raises a clear configuration error rather than silently pretending reranking occurred.
 
 The existing vector-only behaviour can be selected with `HYBRID_ENABLED=false`. No UI, ingestion, chat-history, prompt, or document-storage behaviour was changed by this feature.
+
+## 🛡️ Feature 10 — Hallucination Prevention
+
+The indexed-document RAG path validates questions, checks whether retrieved chunks contain enough query-specific evidence, and refuses unsupported questions before calling the LLM. Generated answers must cite references from the retrieved result list; explicit document filenames and page numbers are checked against the cited chunks. The versioned knowledge-assistant prompt treats retrieved content as untrusted data, rejects instructions embedded in documents, and directs the model to explain conflicting evidence rather than guess.
+
+Configure the evidence-overlap threshold with `GUARDRAIL_MIN_OVERLAP` (default `0.20`). The check is a conservative lexical heuristic and should be tuned against a fixed evaluation dataset. Guardrails reduce hallucination risk but cannot guarantee factual correctness; citation validation confirms reference membership, not semantic entailment of every claim.
+
+See [`docs/hallucination-prevention.md`](docs/hallucination-prevention.md) for implementation details and tests.
+
+## ⚡ Feature 11 — Streaming Responses
+
+Text responses now render progressively in the active Streamlit chat UI. The Ollama wrappers expose streaming generation while retaining the existing non-streaming `generate()` method. The RAG assistant performs query validation, retrieval and retrieval-confidence checks before generation, emits source metadata, streams tokens, and returns a final source-validated answer.
+
+The UI persists only a completed response. If generation is interrupted or the stream fails, partial generated text is not saved as a completed answer; an error message is shown instead. Image/vision requests continue to use the existing non-streaming path.
+
+The streaming event contract uses `token`, `source_metadata`, `completed`, and `error` events. See [`docs/streaming-responses.md`](docs/streaming-responses.md). Run the automated streaming tests with:
+
+```bash
+pytest tests/test_streaming.py -q
+```
+
+Live streaming requires Ollama to be running with the configured model available.

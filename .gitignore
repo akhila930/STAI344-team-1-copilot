@@ -4,8 +4,7 @@ __pycache__/
 .venv/
 .env
 data/index/*.json
+data/feedback/*.db*
 
-# Local conversation history
-data/chat_history.db
-data/chat_history.db-shm
-data/chat_history.db-wal
+# Local evaluation history
+data/evaluation/*.db*
